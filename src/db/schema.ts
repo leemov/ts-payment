@@ -18,9 +18,16 @@ export const wallets = pgTable("wallets", {
     balanceType: walletTypeEnum("wallet_type")
         .notNull(),
     userId: bigint("user_id",{mode:"bigint"}),
+    status: walletStatusEnum("status")
+        .default("CREATED")
+        .notNull(),
     ownerType: ownerTypeEnum("owner_type"),
-    availableBalance: bigint("available_balance", {mode:"bigint"}),
-    heldBalance: bigint("held_balance", {mode:"bigint"}),
+    availableBalance: bigint("available_balance", {mode:"bigint"})
+        .notNull()
+        .default(0n),
+    heldBalance: bigint("held_balance", {mode:"bigint"})
+        .notNull()
+        .default(0n),
     currency: currencyTypeEnum("currency"),
     createdAt: timestamp("created_at")
         .defaultNow()
@@ -30,9 +37,9 @@ export const wallets = pgTable("wallets", {
         .notNull()
 },
 (t) => [
-    check("check_available_balance_nonneg",sql`${t.availableBalance} >= 0`),
-    check("check_held_balance_nonneg",sql`${t.heldBalance} >= 0`),
-    uniqueIndex("uq_user_wallet_type_currency").on(
+    check("check_wallets_available_balance_nonneg",sql`${t.availableBalance} >= 0`),
+    check("check_wallets_held_balance_nonneg",sql`${t.heldBalance} >= 0`),
+    uniqueIndex("uq_wallets_user_type_currency").on(
         t.userId,
         t.balanceType,
         t.currency
@@ -67,9 +74,10 @@ export const ledgers = pgTable("ledgers",{
         .notNull(),
     transactionId: text("transaction_id")
         .notNull(),
-    walletId: text("wallet_id")
+    walletId: uuid("wallet_id")
         .notNull(),
-    type: entryTypeEnum("type"),
+    type: entryTypeEnum("type")
+        .notNull(),
     amount: bigint("amount",{mode:"bigint"})
         .notNull(),
     currency: currencyTypeEnum("currency")
@@ -78,8 +86,8 @@ export const ledgers = pgTable("ledgers",{
         .defaultNow()
 },
 (t) => [
-    check("check_amount_nonneg", sql`${t.amount} >= 0`),
-    uniqueIndex("uq_idempotency_key").on(
+    check("check_ledgers_amount_nonneg", sql`${t.amount} >= 0`),
+    uniqueIndex("uq_ledgers_idempotency_key").on(
         t.idempotencyKey
     )
 ])
@@ -92,49 +100,52 @@ export const transactions = pgTable("transactions",{
         .notNull(),
     idempotencyKey: text()
         .notNull(),
-    senderWalletId: text(),
-    receiverWalletId: text(),
+    senderWalletId: uuid(),
+    receiverWalletId: uuid(),
     status: transactionStatusEnum("status")
         .notNull(),
     amount: bigint("amount",{mode:"bigint"})
         .notNull(),
-    createdAt: timestamp("created_at"),
+    createdAt: timestamp("created_at")
+        .notNull()
+        .defaultNow(),
     terminalAt: timestamp("terminal_at")
 },
 (t)=>[
-    uniqueIndex("uq_idempotency_key")
+    uniqueIndex("uq_transactions_idempotency_key")
         .on(t.idempotencyKey),
     check(
-      "check_tx_no_self_transfer",
+      "check_transactions_no_self_transfer",
       sql`${t.senderWalletId} IS DISTINCT FROM ${t.receiverWalletId}`,
     ),
     check(
-      "check_tx_parties_by_type",
+      "check_transactions_parties_by_type",
       sql`(
         (${t.type} = 'TRANSFER'   AND ${t.senderWalletId} IS NOT NULL AND ${t.receiverWalletId} IS NOT NULL AND ${t.senderWalletId} <> ${t.receiverWalletId})
         OR (${t.type} = 'TOPUP'      AND ${t.senderWalletId} IS NULL     AND ${t.receiverWalletId} IS NOT NULL)
         OR (${t.type} = 'WITHDRAWAL' AND ${t.senderWalletId} IS NOT NULL AND ${t.receiverWalletId} IS NULL)
       )`,
     ),
-    check("check_amount_nonneg", sql`${t.amount} >= 0`)
+    check("check_transactions_amount_nonneg", sql`${t.amount} >= 0`)
 ]);
 
 export const transactionHistories = pgTable("transaction_histories",{
     id: uuid("id")
         .primaryKey()
         .$defaultFn(()=>uuidv7()),
-    transactionId: text("transaction_id")
+    transactionId: uuid("transaction_id")
         .notNull(),
     status: transactionStatusEnum("status")
+        .notNull(),
+    eventId: text("event_id")
         .notNull(),
     eventAt: timestamp("event_at")
         .defaultNow()
 },
 (t)=>[
-    uniqueIndex("uq_transaction_id_status")
+    uniqueIndex("uq_transaction_histories_event_id")
         .on(
-            t.transactionId,
-            t.status
+            t.eventId // instead of transaction_id + status, which prevent PENDING -> EXPIRED -> PENDING
         )
 ]);
 
